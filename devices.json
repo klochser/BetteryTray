@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "devices": [
+    { "vid": "3554", "pid": "FA09", "proto": "compx20", "role": "kb", "name": "2.4G Wireless Keyboard (CompX)" },
+    { "vid": "3554", "pid": "F58A", "proto": "compx17", "role": "mouse", "name": "VXE NordicMouse 1K Dongle" },
+    { "vid": "5253", "pid": "1021", "proto": "mchose", "role": "mouse", "name": "MCHOSE M7 Pro" },
+    { "vid": "3837", "pid": "1014", "proto": "mchose4d", "role": "mouse", "name": "MCHOSE K7 V2 Ultra+" },
+    { "vid": "3837", "pid": "1018", "proto": "mchose4d", "role": "mouse", "name": "MCHOSE K7 V2 Ultra+" },
+    { "vid": "046D", "pid": "0ABA", "proto": "logi_headset", "role": "headset", "name": "Logitech PRO X Wireless Gaming Headset" }
+  ]
+}
