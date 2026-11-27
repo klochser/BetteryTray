@@ -442,6 +442,7 @@ namespace BatteryTray
             _widget.DeviceChanged += () =>
             {
                 HidReader.InvalidateCaches();
+                HidReader.SyncRemoteDbAsync();
                 _lastBtPollUtc = DateTime.MinValue;
                 TriggerPoll(true);
             };
@@ -1872,9 +1873,12 @@ namespace BatteryTray
 
         private const string RemoteDbUrl = "https://raw.githubusercontent.com/klochser/BetteryTray/main/devices.json";
         private static readonly System.Collections.Generic.Dictionary<string, string> _remoteDb = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static DateTime _lastRemoteSyncUtc = DateTime.MinValue;
 
         public static void SyncRemoteDbAsync()
         {
+            if ((DateTime.UtcNow - _lastRemoteSyncUtc).TotalMinutes < 5) return;
+            _lastRemoteSyncUtc = DateTime.UtcNow;
             Task.Run(() =>
             {
                 try
@@ -2134,6 +2138,11 @@ namespace BatteryTray
                                 {
                                     string wRole = caps.Usage == 0x0006 ? "kb" : "mouse";
                                     _autoDevices.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "wired_dev", Role = wRole, ProductName = prod });
+                                }
+                                else if (caps.UsagePage >= 0xFF00)
+                                {
+                                    // Неизвестное вендорное устройство: пробуем подтянуть свежую базу с GitHub (не чаще раза в 5 мин)
+                                    SyncRemoteDbAsync();
                                 }
                             }
                             finally { HidD_FreePreparsedData(ppd); }
