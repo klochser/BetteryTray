@@ -1,11 +1,32 @@
 {
-  "version": 1,
+  "version": 2,
   "devices": [
-    { "vid": "3554", "pid": "FA09", "proto": "compx20", "role": "kb", "name": "2.4G Wireless Keyboard (CompX)" },
-    { "vid": "3554", "pid": "F58A", "proto": "compx17", "role": "mouse", "name": "VXE NordicMouse 1K Dongle" },
-    { "vid": "5253", "pid": "1021", "proto": "mchose", "role": "mouse", "name": "MCHOSE M7 Pro" },
+    { "vid": "3554", "pid": "FA09", "proto": "compx20", "role": "kb", "name": "CompX 2.4G Wireless Keyboard (AULA F75/F87/F99, MCHOSE G75)" },
+    { "vid": "3554", "pid": "F58A", "proto": "compx17", "role": "mouse", "name": "VXE NordicMouse 1K Dongle (VXE R1 / Mad R / Dragonfly)" },
+    { "vid": "373B", "pid": "1085", "proto": "compx17", "role": "mouse", "name": "VXE R1 SE+ / ATK 1K Dongle" },
+    { "vid": "373B", "pid": "1031", "proto": "compx17", "role": "mouse", "name": "ATK / VXE 2.4G Wireless Mouse" },
+    { "vid": "373B", "pid": "11D9", "proto": "compx17", "role": "mouse", "name": "ATK / VXE 2.4G Wireless Mouse" },
+    { "vid": "5253", "pid": "1020", "proto": "mchose", "role": "mouse", "name": "MCHOSE A7 / L7 Pro" },
+    { "vid": "5253", "pid": "1021", "proto": "mchose", "role": "mouse", "name": "MCHOSE M7 Pro / A7 Pro" },
     { "vid": "3837", "pid": "1014", "proto": "mchose4d", "role": "mouse", "name": "MCHOSE K7 V2 Ultra+" },
+    { "vid": "3837", "pid": "1016", "proto": "mchose4d", "role": "mouse", "name": "MCHOSE A5 V3 / A7 V3" },
     { "vid": "3837", "pid": "1018", "proto": "mchose4d", "role": "mouse", "name": "MCHOSE K7 V2 Ultra+" },
-    { "vid": "046D", "pid": "0ABA", "proto": "logi_headset", "role": "headset", "name": "Logitech PRO X Wireless Gaming Headset" }
+    { "vid": "3837", "pid": "102C", "proto": "mchose4d", "role": "mouse", "name": "MCHOSE 2.4G Wireless Mouse" },
+    { "vid": "3837", "pid": "102D", "proto": "mchose4d", "role": "mouse", "name": "MCHOSE 2.4G Wireless Mouse" },
+    { "vid": "046D", "pid": "C52B", "proto": "logi_hidpp", "role": "mouse", "name": "Logitech Unifying Receiver" },
+    { "vid": "046D", "pid": "C539", "proto": "logi_hidpp", "role": "mouse", "name": "Logitech Lightspeed Receiver (G Pro / G305 / G502 / G703)" },
+    { "vid": "046D", "pid": "C547", "proto": "logi_hidpp", "role": "mouse", "name": "Logitech Lightspeed Receiver (G Pro X Superlight)" },
+    { "vid": "046D", "pid": "C548", "proto": "logi_hidpp", "role": "mouse", "name": "Logitech Logi Bolt Receiver" },
+    { "vid": "046D", "pid": "0A66", "proto": "logi_headset", "role": "headset", "name": "Logitech G533 Wireless Headset" },
+    { "vid": "046D", "pid": "0A87", "proto": "logi_headset", "role": "headset", "name": "Logitech G935 Wireless Headset" },
+    { "vid": "046D", "pid": "0AA7", "proto": "logi_headset", "role": "headset", "name": "Logitech G PRO Wireless Headset" },
+    { "vid": "046D", "pid": "0AAA", "proto": "logi_headset", "role": "headset", "name": "Logitech G PRO X Wireless Headset" },
+    { "vid": "046D", "pid": "0AB5", "proto": "logi_headset", "role": "headset", "name": "Logitech G733 / G935 Wireless Headset" },
+    { "vid": "046D", "pid": "0ABA", "proto": "logi_headset", "role": "headset", "name": "Logitech G PRO X Wireless Gaming Headset" },
+    { "vid": "046D", "pid": "0ACA", "proto": "logi_headset", "role": "headset", "name": "Logitech G535 Wireless Headset" },
+    { "vid": "046D", "pid": "0ADF", "proto": "logi_headset", "role": "headset", "name": "Logitech G435 Wireless Headset" },
+    { "vid": "046D", "pid": "0AFB", "proto": "logi_headset", "role": "headset", "name": "Logitech G PRO X 2 Lightspeed" },
+    { "vid": "046D", "pid": "0AFC", "proto": "logi_headset", "role": "headset", "name": "Logitech G PRO X 2 Lightspeed" },
+    { "vid": "046D", "pid": "0AFE", "proto": "logi_headset", "role": "headset", "name": "Logitech G733 Lightspeed" }
   ]
 }
