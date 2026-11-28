@@ -324,7 +324,11 @@ namespace BatteryTray
                 Checked = _notifyLow,
                 CheckOnClick = true
             };
-            _notifyLowItem.CheckedChanged += (s, e) => _notifyLow = _notifyLowItem.Checked;
+            _notifyLowItem.CheckedChanged += (s, e) =>
+            {
+                _notifyLow = _notifyLowItem.Checked;
+                SaveBoolSetting("NotifyLow", _notifyLow);
+            };
             _notifyLowItem.MouseDown += (s, e) => _keepMenuOpen = true;
 
             _startupItem = new ToolStripMenuItem("Автозапуск с Windows")
@@ -867,6 +871,7 @@ namespace BatteryTray
                         UpdateUi();
                         CheckLowBattery(_kbState);
                         CheckLowBattery(_mouseState);
+                        CheckLowBattery(_headsetState);
 
                         bool bothReady = _kbState.HasFreshReading && _mouseState.HasFreshReading;
                         int targetInterval = bothReady ? PollIntervalMs : RetryUntilReadyMs;
@@ -891,13 +896,32 @@ namespace BatteryTray
                 if (!state.LowNotified)
                 {
                     state.LowNotified = true;
-                    if (_kbTray.Visible)
+                    NotifyIcon targetTray = _kbTray.Visible ? _kbTray : (_mouseTray.Visible ? _mouseTray : (_headsetTray.Visible ? _headsetTray : null));
+                    bool tempShown = false;
+                    if (targetTray == null)
                     {
-                        _kbTray.ShowBalloonTip(
-                            5000,
-                            "Низкий заряд",
-                            string.Format("{0}: осталось {1}%", state.Name, state.Percent.Value),
-                            ToolTipIcon.Warning);
+                        _kbTray.Visible = true;
+                        targetTray = _kbTray;
+                        tempShown = true;
+                    }
+                    targetTray.ShowBalloonTip(
+                        5000,
+                        "Низкий заряд",
+                        string.Format("{0}: осталось {1}%", state.Name, state.Percent.Value),
+                        ToolTipIcon.Warning);
+                    if (tempShown)
+                    {
+                        var hideTimer = new System.Windows.Forms.Timer { Interval = 6000 };
+                        hideTimer.Tick += (s, e) =>
+                        {
+                            hideTimer.Stop();
+                            hideTimer.Dispose();
+                            if (!_hideInOverflow)
+                            {
+                                _kbTray.Visible = false;
+                            }
+                        };
+                        hideTimer.Start();
                     }
                 }
             }
@@ -1269,6 +1293,10 @@ namespace BatteryTray
                     object dy = key.GetValue("DetachedY");
                     if (dy is int)
                         _customY = (int)dy;
+
+                    object nl = key.GetValue("NotifyLow");
+                    if (nl is int)
+                        _notifyLow = ((int)nl) == 1;
                 }
             }
             catch { }
@@ -1428,7 +1456,7 @@ namespace BatteryTray
                     "WirelessBatteryTray");
                 var psi = new System.Diagnostics.ProcessStartInfo
                 {
-                    FileName = "cmd.exe",
+                    FileName = System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe"),
                     Arguments = string.Format("/c ping 127.0.0.1 -n 2 > nul & rmdir /s /q \"{0}\"", installDir),
                     WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
                     CreateNoWindow = true
@@ -1864,11 +1892,16 @@ namespace BatteryTray
             state.Name = fallbackPrefix;
         }
 
+        private static readonly object _hidLock = new object();
+
         public static void InvalidateCaches()
         {
-            _lastAutoScanUtc = DateTime.MinValue;
-            _cachedKbPath = null;
-            _cachedMousePath = null;
+            lock (_hidLock)
+            {
+                _lastAutoScanUtc = DateTime.MinValue;
+                _cachedKbPath = null;
+                _cachedMousePath = null;
+            }
         }
 
         private const string RemoteDbUrl = "https://raw.githubusercontent.com/klochser/BetteryTray/main/devices.json";
@@ -1893,7 +1926,10 @@ namespace BatteryTray
                     {
                         string json = sr.ReadToEnd();
                         ParseAndCacheRemoteDb(json);
-                        _lastAutoScanUtc = DateTime.MinValue;
+                        lock (_hidLock)
+                        {
+                            _lastAutoScanUtc = DateTime.MinValue;
+                        }
                     }
                 }
                 catch { }
@@ -1903,23 +1939,67 @@ namespace BatteryTray
         private static void ParseAndCacheRemoteDb(string json)
         {
             if (string.IsNullOrEmpty(json)) return;
-            var rx = new System.Text.RegularExpressions.Regex(
-                "\\{[^\\}]*\"vid\"\\s*:\\s*\"([0-9A-Fa-f]{4})\"[^\\}]*\"pid\"\\s*:\\s*\"([0-9A-Fa-f]{4})\"[^\\}]*\"proto\"\\s*:\\s*\"([a-z0-9_]+)\"[^\\}]*\"role\"\\s*:\\s*\"(kb|mouse|headset)\"",
+            var entries = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>>();
+            var fieldRx = new System.Text.RegularExpressions.Regex(
+                "\"(vid|pid|proto|role)\"\\s*:\\s*\"([^\"]+)\"",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            var matches = rx.Matches(json);
-            if (matches.Count == 0) return;
+
+            int i = 0;
+            int len = json.Length;
+            while (i < len)
+            {
+                int start = json.IndexOf('{', i);
+                if (start < 0) break;
+                int end = -1;
+                bool inStr = false;
+                bool esc = false;
+                for (int j = start + 1; j < len; j++)
+                {
+                    char c = json[j];
+                    if (esc) { esc = false; continue; }
+                    if (c == '\\' && inStr) { esc = true; continue; }
+                    if (c == '"') { inStr = !inStr; continue; }
+                    if (!inStr)
+                    {
+                        if (c == '{') { start = j; }
+                        else if (c == '}') { end = j; break; }
+                    }
+                }
+                if (end < 0) break;
+                i = end + 1;
+
+                string block = json.Substring(start, end - start + 1);
+                string vid = null, pid = null, proto = null, role = null;
+                foreach (System.Text.RegularExpressions.Match fm in fieldRx.Matches(block))
+                {
+                    string k = fm.Groups[1].Value.ToLowerInvariant();
+                    string v = fm.Groups[2].Value.Trim();
+                    if (k == "vid") vid = v;
+                    else if (k == "pid") pid = v;
+                    else if (k == "proto") proto = v.ToLowerInvariant();
+                    else if (k == "role") role = v.ToLowerInvariant();
+                }
+
+                if (vid != null && vid.Length == 4 && pid != null && pid.Length == 4 &&
+                    !string.IsNullOrEmpty(proto) && (role == "kb" || role == "mouse" || role == "headset"))
+                {
+                    string vp = (vid + ":" + pid).ToUpperInvariant();
+                    string val = proto + "|" + role;
+                    entries.Add(new System.Collections.Generic.KeyValuePair<string, string>(vp, val));
+                }
+            }
+
+            if (entries.Count == 0) return;
 
             lock (_remoteDb)
             {
                 _remoteDb.Clear();
                 using (var key = Registry.CurrentUser.CreateSubKey(@"Software\WirelessBatteryTray\DeviceDb"))
                 {
-                    foreach (System.Text.RegularExpressions.Match m in matches)
+                    foreach (var kv in entries)
                     {
-                        string vp = (m.Groups[1].Value + ":" + m.Groups[2].Value).ToUpperInvariant();
-                        string val = m.Groups[3].Value.ToLowerInvariant() + "|" + m.Groups[4].Value.ToLowerInvariant();
-                        _remoteDb[vp] = val;
-                        if (key != null) key.SetValue(vp, val, RegistryValueKind.String);
+                        _remoteDb[kv.Key] = kv.Value;
+                        if (key != null) key.SetValue(kv.Key, kv.Value, RegistryValueKind.String);
                     }
                 }
             }
@@ -1974,13 +2054,24 @@ namespace BatteryTray
 
         public static void PollAutoDiscovered(DeviceBatteryState kbState, DeviceBatteryState mouseState, DeviceBatteryState headsetState)
         {
-            if ((DateTime.UtcNow - _lastAutoScanUtc).TotalSeconds >= 20)
+            bool shouldScan;
+            lock (_hidLock)
             {
-                _lastAutoScanUtc = DateTime.UtcNow;
+                shouldScan = (DateTime.UtcNow - _lastAutoScanUtc).TotalSeconds >= 20;
+                if (shouldScan) _lastAutoScanUtc = DateTime.UtcNow;
+            }
+            if (shouldScan)
+            {
                 ScanGenericProtocols();
             }
 
-            foreach (var dev in _autoDevices)
+            DiscoveredHid[] snapshot;
+            lock (_hidLock)
+            {
+                snapshot = _autoDevices.ToArray();
+            }
+
+            foreach (var dev in snapshot)
             {
                 DeviceBatteryState target = dev.Role == "kb" ? kbState : (dev.Role == "headset" ? headsetState : mouseState);
                 if (target.IsConnected && target.HasFreshReading && target.Source != dev.Proto) continue;
@@ -2011,6 +2102,10 @@ namespace BatteryTray
                 {
                     pct = ReadMchose4DByPath(dev.Path, out charging);
                 }
+                else if (dev.Proto == "mchose")
+                {
+                    pct = ReadMchoseByPath(dev.Path, out charging);
+                }
                 else if (dev.Proto == "wired_dev")
                 {
                     if (target.IsConnected && target.Source != "wired_dev") continue;
@@ -2020,7 +2115,7 @@ namespace BatteryTray
 
                 if (pct > 0 && pct <= 100)
                 {
-                    if (target.Percent.HasValue && dev.Proto != "logi_hidpp" && dev.Proto != "logi_headset" && dev.Proto != "compx17" && dev.Proto != "mchose4d" && dev.Proto != "wired_dev")
+                    if (target.Percent.HasValue && dev.Proto != "logi_hidpp" && dev.Proto != "logi_headset" && dev.Proto != "compx17" && dev.Proto != "mchose4d" && dev.Proto != "mchose" && dev.Proto != "wired_dev")
                     {
                         if (pct > target.Percent.Value) target.InferredCharging = true;
                         else if (pct < target.Percent.Value) target.InferredCharging = false;
@@ -2056,11 +2151,15 @@ namespace BatteryTray
 
         private static void ScanGenericProtocols()
         {
-            _autoDevices.Clear();
+            var discovered = new System.Collections.Generic.List<DiscoveredHid>();
             Guid hidGuid;
             HidD_GetHidGuid(out hidGuid);
             IntPtr devInfo = SetupDiGetClassDevs(ref hidGuid, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-            if (devInfo == new IntPtr(-1)) return;
+            if (devInfo == new IntPtr(-1))
+            {
+                lock (_hidLock) { _autoDevices.Clear(); }
+                return;
+            }
 
             try
             {
@@ -2100,44 +2199,44 @@ namespace BatteryTray
 
                                 string dbProto, dbRole;
                                 if (TryGetDbMapping(attr.VendorID, attr.ProductID, out dbProto, out dbRole) &&
-                                    (dbProto == "hid_bat" || dbProto == "compx20" || dbProto == "compx17" || dbProto == "logi_hidpp" || dbProto == "logi_headset" || dbProto == "mchose4d"))
+                                    (dbProto == "hid_bat" || dbProto == "compx20" || dbProto == "compx17" || dbProto == "logi_hidpp" || dbProto == "logi_headset" || dbProto == "mchose4d" || dbProto == "mchose"))
                                 {
                                     if (caps.UsagePage >= 0xFF00 || caps.UsagePage == 0x0084 || caps.UsagePage == 0x0085)
                                     {
-                                        _autoDevices.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = dbProto, Role = dbRole, ProductName = prod });
+                                        discovered.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = dbProto, Role = dbRole, ProductName = prod });
                                         continue;
                                     }
                                 }
 
                                 if (caps.UsagePage == 0x0084 || caps.UsagePage == 0x0085)
                                 {
-                                    _autoDevices.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "hid_bat", Role = role, ProductName = prod });
+                                    discovered.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "hid_bat", Role = role, ProductName = prod });
                                 }
                                 else if (attr.VendorID == 0x046D && caps.UsagePage == 0xFF00 && caps.InputReportByteLength == 20 && caps.OutputReportByteLength == 20)
                                 {
-                                    _autoDevices.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "logi_hidpp", Role = role, ProductName = prod });
+                                    discovered.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "logi_hidpp", Role = role, ProductName = prod });
                                 }
                                 else if (attr.VendorID == 0x046D && caps.UsagePage == 0xFF43 && caps.Usage == 0x0202)
                                 {
-                                    _autoDevices.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "logi_headset", Role = "headset", ProductName = prod });
+                                    discovered.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "logi_headset", Role = "headset", ProductName = prod });
                                 }
                                 else if (caps.UsagePage >= 0xFF00 && caps.InputReportByteLength == 20 && caps.OutputReportByteLength == 20)
                                 {
-                                    _autoDevices.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "compx20", Role = role == "mouse" && !prod.ToLowerInvariant().Contains("mouse") ? "kb" : role, ProductName = prod });
+                                    discovered.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "compx20", Role = role == "mouse" && !prod.ToLowerInvariant().Contains("mouse") ? "kb" : role, ProductName = prod });
                                 }
                                 else if (caps.UsagePage >= 0xFF00 && caps.InputReportByteLength == 17 && caps.OutputReportByteLength == 17)
                                 {
-                                    _autoDevices.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "compx17", Role = role, ProductName = prod });
+                                    discovered.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "compx17", Role = role, ProductName = prod });
                                 }
                                 else if (caps.UsagePage >= 0xFF00 && caps.InputReportByteLength == 64 && caps.OutputReportByteLength == 64)
                                 {
-                                    _autoDevices.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "mchose4d", Role = role, ProductName = prod });
+                                    discovered.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "mchose4d", Role = role, ProductName = prod });
                                 }
                                 else if ((caps.UsagePage == 0x0001 && (caps.Usage == 0x0006 || caps.Usage == 0x0002)) &&
                                          prod.ToLowerInvariant().Contains("wired"))
                                 {
                                     string wRole = caps.Usage == 0x0006 ? "kb" : "mouse";
-                                    _autoDevices.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "wired_dev", Role = wRole, ProductName = prod });
+                                    discovered.Add(new DiscoveredHid { Path = path, Vid = attr.VendorID, Pid = attr.ProductID, Proto = "wired_dev", Role = wRole, ProductName = prod });
                                 }
                                 else if (caps.UsagePage >= 0xFF00)
                                 {
@@ -2152,6 +2251,58 @@ namespace BatteryTray
                 }
             }
             finally { SetupDiDestroyDeviceInfoList(devInfo); }
+            lock (_hidLock)
+            {
+                _autoDevices.Clear();
+                _autoDevices.AddRange(discovered);
+            }
+        }
+
+        private static int ReadMchoseByPath(string path, out bool charging)
+        {
+            charging = false;
+            try
+            {
+                using (SafeFileHandle h = CreateFile(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) return 0;
+                    byte[] req = new byte[65];
+                    req[0] = 0x11;
+                    req[1] = 0x06 ^ 0xFF;
+                    for (int i = 2; i < 65; i++) req[i] = 0xFF;
+
+                    for (int attempt = 0; attempt < 3; attempt++)
+                    {
+                        if (!HidD_SetFeature(h, req, 65))
+                        {
+                            Thread.Sleep(30);
+                            continue;
+                        }
+                        Thread.Sleep(40);
+                        byte[] res = new byte[65];
+                        res[0] = 0x11;
+                        if (!HidD_GetFeature(h, res, 65)) continue;
+                        if (res[1] != (0x06 ^ 0xFF)) continue;
+                        byte[] d = new byte[63];
+                        bool anyNonZero = false;
+                        for (int idx = 0; idx < 63; idx++)
+                        {
+                            d[idx] = (byte)(res[2 + idx] ^ 0xFF);
+                            if (d[idx] != 0) anyNonZero = true;
+                        }
+                        if (!anyNonZero) continue;
+                        byte pct = d[9];
+                        byte charge = d[10];
+                        if (pct > 0 && pct <= 100)
+                        {
+                            charging = charge == 1;
+                            return pct;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return 0;
         }
 
         private static string InferRoleFromName(string prod)
@@ -2223,7 +2374,7 @@ namespace BatteryTray
                         if (!WriteFile(h, wbuf, 64, out written, ref ovW))
                         {
                             if (Marshal.GetLastWin32Error() != 997) return 0;
-                            if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); return 0; }
+                            if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovW, out d, true); return 0; }
                             GetOverlappedResult(h, ref ovW, out written, false);
                         }
                         for (int rAttempt = 0; rAttempt < 4; rAttempt++)
@@ -2235,7 +2386,7 @@ namespace BatteryTray
                             if (!ReadFile(h, rbuf, 64, out read, ref ovR))
                             {
                                 if (Marshal.GetLastWin32Error() != 997) return 0;
-                                if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); return 0; }
+                                if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovR, out d, true); return 0; }
                                 GetOverlappedResult(h, ref ovR, out read, false);
                             }
                             if (read >= 21 && rbuf[0] == 0x4D && rbuf[4] == 0x00 && rbuf[5] == 0x09 && rbuf[18] != 0 && rbuf[20] > 0 && rbuf[20] <= 100)
@@ -2292,7 +2443,7 @@ namespace BatteryTray
                         if (!WriteFile(h, wbuf, 17, out written, ref ovW))
                         {
                             if (Marshal.GetLastWin32Error() != 997) return 0;
-                            if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); return 0; }
+                            if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovW, out d, true); return 0; }
                             GetOverlappedResult(h, ref ovW, out written, false);
                         }
 
@@ -2305,7 +2456,7 @@ namespace BatteryTray
                             if (!ReadFile(h, rbuf, 17, out read, ref ovR))
                             {
                                 if (Marshal.GetLastWin32Error() != 997) return 0;
-                                if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); return 0; }
+                                if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovR, out d, true); return 0; }
                                 GetOverlappedResult(h, ref ovR, out read, false);
                             }
 
@@ -2351,7 +2502,7 @@ namespace BatteryTray
                         if (!WriteFile(h, wbuf, 20, out written, ref ovW))
                         {
                             if (Marshal.GetLastWin32Error() != 997) return 0;
-                            if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); return 0; }
+                            if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovW, out d, true); return 0; }
                             GetOverlappedResult(h, ref ovW, out written, false);
                         }
 
@@ -2364,7 +2515,7 @@ namespace BatteryTray
                             if (!ReadFile(h, rbuf, 20, out read, ref ovR))
                             {
                                 if (Marshal.GetLastWin32Error() != 997) return 0;
-                                if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); return 0; }
+                                if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovR, out d, true); return 0; }
                                 GetOverlappedResult(h, ref ovR, out read, false);
                             }
 
@@ -2488,15 +2639,18 @@ namespace BatteryTray
         private static SafeFileHandle OpenCachedOrFind(ref string cachedPath, ushort vid, ushort pid, ushort usagePage, ushort usage, bool overlapped)
         {
             uint flags = overlapped ? FILE_FLAG_OVERLAPPED : 0;
-            if (!string.IsNullOrEmpty(cachedPath))
+            string currentPath;
+            lock (_hidLock) { currentPath = cachedPath; }
+            if (!string.IsNullOrEmpty(currentPath))
             {
-                SafeFileHandle h = CreateFile(cachedPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, flags, IntPtr.Zero);
+                SafeFileHandle h = CreateFile(currentPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, flags, IntPtr.Zero);
                 if (!h.IsInvalid) return h;
                 h.Dispose();
-                cachedPath = null;
+                lock (_hidLock) { cachedPath = null; }
             }
             SafeFileHandle found;
-            cachedPath = FindHidPath(vid, pid, usagePage, usage, overlapped, out found);
+            string newPath = FindHidPath(vid, pid, usagePage, usage, overlapped, out found);
+            lock (_hidLock) { cachedPath = newPath; }
             return found;
         }
 
@@ -2600,7 +2754,7 @@ namespace BatteryTray
             if (!WriteFile(h, wbuf, 20, out written, ref ovW))
             {
                 if (Marshal.GetLastWin32Error() != 997) return null;
-                if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); return null; }
+                if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovW, out d, true); return null; }
                 GetOverlappedResult(h, ref ovW, out written, false);
             }
 
@@ -2613,7 +2767,7 @@ namespace BatteryTray
                 if (!ReadFile(h, rbuf, 20, out read, ref ovR))
                 {
                     if (Marshal.GetLastWin32Error() != 997) return null;
-                    if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); return null; }
+                    if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovR, out d, true); return null; }
                     GetOverlappedResult(h, ref ovR, out read, false);
                 }
 
@@ -2684,8 +2838,8 @@ namespace BatteryTray
                         mouseState.Source = "bt";
                         if (!string.IsNullOrEmpty(name)) mouseState.Name = "Мышь (" + name + ")";
                     }
-                    else if (lower.Contains("head") || lower.Contains("airpods") || lower.Contains("buds") ||
-                             lower.Contains("audio") || lower.Contains("hands-free") || lower.Contains("наушник") || lower.Contains("гарнитур"))
+                    else if ((lower.Contains("head") || lower.Contains("airpods") || lower.Contains("buds") ||
+                             lower.Contains("audio") || lower.Contains("hands-free") || lower.Contains("наушник") || lower.Contains("гарнитур")) && !headsetState.IsConnected)
                     {
                         if (headsetState.Percent.HasValue)
                         {
@@ -2696,6 +2850,7 @@ namespace BatteryTray
                         headsetState.Percent = pct;
                         headsetState.IsAsleep = false;
                         headsetState.IsCharging = headsetState.InferredCharging;
+                        headsetState.Source = "bt";
                         if (!string.IsNullOrEmpty(name)) headsetState.Name = "Наушники (" + name + ")";
                     }
                 }
@@ -2921,7 +3076,7 @@ namespace BatteryTray
                                 if (!WriteFile(h, wbuf, (uint)outLen, out written, ref ovW))
                                 {
                                     if (Marshal.GetLastWin32Error() != 997) continue;
-                                    if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); continue; }
+                                    if (!evW.WaitOne(400)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovW, out d, true); continue; }
                                     GetOverlappedResult(h, ref ovW, out written, false);
                                 }
 
@@ -2934,7 +3089,7 @@ namespace BatteryTray
                                     if (!ReadFile(h, rbuf, (uint)inLen, out read, ref ovR))
                                     {
                                         if (Marshal.GetLastWin32Error() != 997) break;
-                                        if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); break; }
+                                        if (!evR.WaitOne(450)) { CancelIoEx(h, IntPtr.Zero); uint d; GetOverlappedResult(h, ref ovR, out d, true); break; }
                                         GetOverlappedResult(h, ref ovR, out read, false);
                                     }
 
